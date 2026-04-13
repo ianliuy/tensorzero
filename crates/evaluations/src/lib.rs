@@ -88,6 +88,13 @@ pub(crate) fn merge_tags(
     Ok(merged)
 }
 
+/// Check if any evaluators in the map are TypeScript judge evaluators.
+fn has_typescript_evaluators(evaluators: &HashMap<String, EvaluatorConfig>) -> bool {
+    evaluators
+        .values()
+        .any(|config| matches!(config, EvaluatorConfig::TypescriptJudge(_)))
+}
+
 pub struct Clients {
     pub inference_executor: Arc<dyn EvaluationsInferenceExecutor>,
     pub db: Arc<dyn DelegatingDatabaseQueries>,
@@ -489,9 +496,14 @@ pub async fn run_evaluation_with_app_state(
     // Generate a new evaluation run ID
     let evaluation_run_id = Uuid::now_v7();
 
-    let ts_executor = evaluators::typescript_judge::TypescriptJudgeExecutor::with_defaults()
-        .await
-        .map_err(|e| anyhow!("Failed to build TypeScript judge executor: {e}"))?;
+    // Only initialize V8 runtime if TypeScript evaluators are present
+    let ts_executor = if has_typescript_evaluators(&params.evaluators) {
+        evaluators::typescript_judge::TypescriptJudgeExecutor::with_defaults()
+            .await
+            .map_err(|e| anyhow!("Failed to build TypeScript judge executor: {e}"))?
+    } else {
+        evaluators::typescript_judge::TypescriptJudgeExecutor::stub()
+    };
 
     // Build the core args
     let core_args = EvaluationCoreArgs {

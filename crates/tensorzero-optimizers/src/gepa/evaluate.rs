@@ -13,7 +13,7 @@ use tensorzero_core::{
         types::{CreateDatapointRequest, CreateDatapointsRequest, CreateDatapointsResponse},
     },
     error::{Error, ErrorDetails},
-    evaluations::EvaluationConfig,
+    evaluations::{EvaluationConfig, EvaluatorConfig},
     function::FunctionConfig,
     http::TensorzeroHttpClient,
     stored_inference::RenderedSample,
@@ -151,6 +151,13 @@ pub struct EvaluateVariantParams {
     pub concurrency: usize,
 }
 
+/// Check if any evaluators in the map are TypeScript judge evaluators.
+fn has_typescript_evaluators(evaluators: &HashMap<String, EvaluatorConfig>) -> bool {
+    evaluators
+        .values()
+        .any(|config| matches!(config, EvaluatorConfig::TypescriptJudge(_)))
+}
+
 /// Evaluate a single variant on a dataset
 ///
 /// Returns the evaluation results or an error if evaluation fails.
@@ -188,14 +195,18 @@ pub async fn evaluate_variant(params: EvaluateVariantParams) -> Result<Evaluatio
     // Wrap the gateway client in ClientInferenceExecutor for use with evaluations
     let inference_executor = Arc::new(ClientInferenceExecutor::new(params.gateway_client));
 
-    let ts_executor =
+    // Only initialize V8 runtime if TypeScript evaluators are present
+    let ts_executor = if has_typescript_evaluators(&inference_config.evaluators) {
         evaluations::evaluators::typescript_judge::TypescriptJudgeExecutor::with_defaults()
             .await
             .map_err(|e| {
                 Error::new(ErrorDetails::InternalError {
                     message: format!("Failed to build TypeScript judge executor: {e}"),
                 })
-            })?;
+            })?
+    } else {
+        evaluations::evaluators::typescript_judge::TypescriptJudgeExecutor::stub()
+    };
 
     // Create EvaluationCoreArgs
     let core_args = EvaluationCoreArgs {

@@ -49,8 +49,8 @@ mod imp {
     /// per evaluation — construct once and clone into `Clients`.
     #[derive(Clone)]
     pub struct TypescriptJudgeExecutor {
-        pool: RlmPool,
-        ts_checker: Arc<TsCheckerPool>,
+        pool: Option<RlmPool>,
+        ts_checker: Option<Arc<TsCheckerPool>>,
     }
 
     impl TypescriptJudgeExecutor {
@@ -64,7 +64,10 @@ mod imp {
                 .map_err(|e| {
                     anyhow::anyhow!("Failed to configure TypeScript judge heap limit: {e}")
                 })?;
-            Ok(Self { pool, ts_checker })
+            Ok(Self {
+                pool: Some(pool),
+                ts_checker: Some(ts_checker),
+            })
         }
 
         /// Build an executor with default pool sizes (1 runtime slot, 1 TS
@@ -80,6 +83,18 @@ mod imp {
                     anyhow::anyhow!("Failed to build TsCheckerPool for TS judge: {e}")
                 })?);
             Self::new(pool, ts_checker)
+        }
+
+        /// Build a stub executor that holds no V8 runtime resources. This
+        /// avoids the cost of initializing V8 when no TypeScript evaluators
+        /// are present in an evaluation. Any attempt to actually run a
+        /// TypeScript evaluator with this executor will fail with a clear
+        /// error message.
+        pub fn stub() -> Self {
+            Self {
+                pool: None,
+                ts_checker: None,
+            }
         }
     }
 
@@ -141,6 +156,22 @@ mod imp {
         config: &TypescriptJudgeConfig,
         executor: &TypescriptJudgeExecutor,
     ) -> Result<Option<Value>> {
+        // If this is a stub executor (no pools initialized), return an error.
+        // This should not happen in normal operation — callers should only
+        // create a stub executor when no TypeScript evaluators are present.
+        let pool = executor.pool.as_ref().ok_or_else(|| {
+            anyhow::anyhow!(
+                "TypeScript judge executor was not initialized. \
+                 This evaluation contains TypeScript evaluators but the executor was created as a stub."
+            )
+        })?;
+        let ts_checker = executor.ts_checker.as_ref().ok_or_else(|| {
+            anyhow::anyhow!(
+                "TypeScript judge executor was not initialized. \
+                 This evaluation contains TypeScript evaluators but the executor was created as a stub."
+            )
+        })?;
+
         // 1. Serialize input and output as JSON
         let input_json = serde_json::to_string(input)?;
         let output_json = match inference_response {
@@ -169,12 +200,11 @@ mod imp {
         );
 
         // 3. Spawn a fresh code-execution runtime and typecheck+run the wrapped TS.
-        let handle = executor
-            .pool
+        let handle = pool
             .spawn_code_runtime(
                 Arc::new(NoopTensorZeroClient),
                 ExtraInferenceTags::default(),
-                executor.ts_checker.clone(),
+                ts_checker.clone(),
                 None,
             )
             .await
@@ -183,7 +213,7 @@ mod imp {
         let ambient = evaluator_ambient_declarations();
         let exec_result = handle
             .execute_typescript_block(
-                executor.ts_checker.as_ref(),
+                ts_checker.as_ref(),
                 "<typescript_judge>".to_string(),
                 &ambient,
                 &wrapper_code,
@@ -385,6 +415,12 @@ mod imp {
         #[expect(clippy::unused_async)]
         pub async fn with_defaults() -> anyhow::Result<Self> {
             Ok(Self)
+        }
+
+        /// Build a stub executor. Mirrors the real implementation's signature
+        /// for consistency when the feature is disabled.
+        pub fn stub() -> Self {
+            Self
         }
     }
 
