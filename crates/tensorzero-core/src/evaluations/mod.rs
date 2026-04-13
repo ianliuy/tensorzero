@@ -1294,10 +1294,12 @@ impl UninitializedEvaluatorConfig {
                     variant.inner.collect_files(templates);
                 }
             }
+            UninitializedEvaluatorConfig::TypescriptJudge(config) => {
+                templates.push(&config.typescript_file);
+            }
             UninitializedEvaluatorConfig::ExactMatch(_)
             | UninitializedEvaluatorConfig::ToolUse(_)
-            | UninitializedEvaluatorConfig::Regex(_)
-            | UninitializedEvaluatorConfig::TypescriptJudge(_) => {}
+            | UninitializedEvaluatorConfig::Regex(_) => {}
         }
     }
 }

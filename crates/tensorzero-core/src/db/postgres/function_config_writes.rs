@@ -625,10 +625,18 @@ fn collect_evaluator_files(
     templates: &mut BTreeMap<String, CollectedFile>,
     config: &UninitializedEvaluatorConfig,
 ) -> Result<(), Error> {
-    if let UninitializedEvaluatorConfig::LLMJudge(config) = config {
-        for variant in config.variants.values() {
-            collect_llm_judge_files(templates, &variant.inner)?;
+    match config {
+        UninitializedEvaluatorConfig::LLMJudge(config) => {
+            for variant in config.variants.values() {
+                collect_llm_judge_files(templates, &variant.inner)?;
+            }
         }
+        UninitializedEvaluatorConfig::TypescriptJudge(config) => {
+            add_file(templates, &config.typescript_file)?;
+        }
+        UninitializedEvaluatorConfig::ExactMatch(_)
+        | UninitializedEvaluatorConfig::ToolUse(_)
+        | UninitializedEvaluatorConfig::Regex(_) => {}
     }
     Ok(())
 }
